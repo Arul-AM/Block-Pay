@@ -3,9 +3,11 @@ const router = express.Router();
 
 const Transaction = require("../models/Transaction");
 const User = require("../models/User");
+const MasterWallet = require("../models/MasterWallet");
+const blockchain = require("../blockchain/blockchain");
 
 // =====================================
-// 💸 PAY ROUTE (FIXED + SAFE)
+// 💸 PAY ROUTE (MASTER WALLET VERSION)
 // =====================================
 router.post("/pay", async (req, res) => {
   try {
@@ -33,7 +35,7 @@ router.post("/pay", async (req, res) => {
       return res.status(404).json({ message: "Receiver not found" });
     }
 
-    // 🔐 FIX: safe PIN check
+    // 🔐 PIN check
     if (String(sender.pin) !== String(pin)) {
       return res.status(401).json({ message: "Invalid PIN" });
     }
@@ -44,35 +46,69 @@ router.post("/pay", async (req, res) => {
       return res.status(400).json({ message: "Invalid amount" });
     }
 
-    // 💰 FIX: safe balance check
-    const senderBalance = sender.balance ?? 0;
+    // =====================================
+    // 🏦 MASTER WALLET LOGIC
+    // =====================================
+    const master = await MasterWallet.findOne();
 
-    if (senderBalance < amt) {
-      return res.status(400).json({
-        message: "Insufficient balance"
+    if (!master) {
+      return res.status(500).json({
+        message: "Master wallet not initialized"
       });
     }
 
-    // 💸 UPDATE BALANCE
-    sender.balance = senderBalance - amt;
-    receiver.balance = (receiver.balance ?? 0) + amt;
+    const coinValue = master.totalINR / master.totalCoins;
 
-    // 💾 SAVE BOTH
+    const coinsToSend = amt / coinValue;
+
+    console.log("COIN VALUE:", coinValue);
+    console.log("COINS TO SEND:", coinsToSend);
+
+    // 💰 Check sender coins
+    if ((sender.coins ?? 0) < coinsToSend) {
+      return res.status(400).json({
+        message: "Insufficient coins"
+      });
+    }
+
+    // =====================================
+    // 💸 UPDATE COINS
+    // =====================================
+    sender.coins = (sender.coins ?? 0) - coinsToSend;
+    receiver.coins = (receiver.coins ?? 0) + coinsToSend;
+
     await sender.save();
     await receiver.save();
 
+    // =====================================
+    // 🔗 BLOCKCHAIN ENTRY
+    // =====================================
+    const block = blockchain.addBlock({
+      sender: senderUID,
+      receiver: receiverUID,
+      amountINR: amt,
+      coins: coinsToSend,
+      coinValue
+    });
+
+    // =====================================
     // 🧾 SAVE TRANSACTION
+    // =====================================
     const newTxn = new Transaction({
       sender: senderUID,
       receiver: receiverUID,
-      amount: amt,
-      createdAt: new Date() // ✅ ensure timestamp
+      amountINR: amt,
+      coins: coinsToSend,
+      txId: block.hash
     });
 
     await newTxn.save();
 
     res.json({
-      message: "Transaction successful ✅"
+      message: "Transaction successful ✅",
+      txId: block.hash,
+      coins: coinsToSend,
+      coinValue
     });
 
   } catch (error) {

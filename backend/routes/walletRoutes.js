@@ -2,9 +2,10 @@ const express = require("express");
 const router = express.Router();
 
 const User = require("../models/User");
+const MasterWallet = require("../models/MasterWallet");
 
 // =====================================
-// 💰 CHECK BALANCE (WITH PIN)
+// 💰 CHECK WALLET (COINS + INR)
 // =====================================
 router.post("/balance", async (req, res) => {
   try {
@@ -29,20 +30,40 @@ router.post("/balance", async (req, res) => {
       });
     }
 
-    // 🔐 PIN check (string safe)
+    // 🔐 PIN check
     if (String(user.pin) !== String(pin)) {
       return res.status(401).json({
         message: "Invalid PIN"
       });
     }
 
-    // 💰 FIX: ensure balance always exists
-    const balance = user.balance ?? 0;
+    // =====================================
+    // 🏦 MASTER WALLET
+    // =====================================
+    const master = await MasterWallet.findOne();
 
-    console.log("BALANCE:", balance);
+    if (!master) {
+      return res.status(500).json({
+        message: "Master wallet not found"
+      });
+    }
 
+    const coinValue = master.totalINR / master.totalCoins;
+
+    const coins = user.coins ?? 0;
+    const balance = coins * coinValue;
+
+    console.log("COINS:", coins);
+    console.log("COIN VALUE:", coinValue);
+    console.log("INR BALANCE:", balance);
+
+    // =====================================
+    // 📤 RESPONSE
+    // =====================================
     res.json({
-      balance
+      coins,
+      balance,
+      coinValue
     });
 
   } catch (error) {
